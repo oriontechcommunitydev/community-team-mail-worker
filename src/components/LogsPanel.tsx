@@ -1,7 +1,7 @@
 // Son gönderim logları paneli — email_send_logs tablosunu gösterir
 
 import { useState, useEffect } from 'react'
-import { supabase } from '../lib/supabaseClient'
+import { dashboardApi } from '../lib/dashboardApi'
 import { Activity, CheckCircle, XCircle, RefreshCw, Loader2 } from 'lucide-react'
 
 interface LogEntry {
@@ -26,6 +26,8 @@ function formatDate(dateStr: string): string {
 }
 
 export default function LogsPanel() {
+  const [reviews,setReviews] = useState<Array<{reference:string;operation:string;state:string;created_at:string;updated_at:string;progress:Array<{index:number;state:string;code?:string;messageId?:string;historyId?:number}>}>>([])
+  const [reviewError,setReviewError] = useState('')
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -33,15 +35,17 @@ export default function LogsPanel() {
   async function fetchLogs() {
     setLoading(true)
     setError(null)
-    const { data, error: err } = await supabase
-      .from('email_send_logs')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(50)
-
-    if (err) setError(err.message)
-    else setLogs((data as LogEntry[]) ?? [])
-    setLoading(false)
+    try {
+      const {data} = await dashboardApi<{data:LogEntry[]}>('/api/logs')
+      setLogs(data)
+    } catch(err) {
+      setLogs([])
+      setError(err instanceof Error ? err.message : 'Loglar yüklenemedi')
+    } finally { setLoading(false) }
+    try {
+      const {data}=await dashboardApi<{data:typeof reviews}>('/api/delivery-review')
+      setReviews(data);setReviewError('')
+    }catch(err){setReviews([]);setReviewError(err instanceof Error?err.message:'İnceleme kayıtları alınamadı')}
   }
 
   useEffect(() => {
@@ -75,6 +79,15 @@ export default function LogsPanel() {
         </div>
       )}
 
+      <section className="p-4 border-b border-gray-700 space-y-2">
+        <h3 className="font-semibold text-amber-300">Manuel gönderim inceleme kayıtları</h3>
+        <p className="text-xs text-gray-400">Belirsiz sonuçlar otomatik tekrar gönderilmez. Sağlayıcı geçmişini kontrol edin.</p>
+        {reviewError ? <p role="alert" className="text-red-400 text-sm">{reviewError}</p> : reviews.length===0 ? <p className="text-sm text-gray-400">İncelenecek kayıt yok.</p> : reviews.map(row=><div key={row.reference} className="bg-gray-900 p-3 rounded-lg text-xs space-y-1">
+          <p>{row.operation==='send'?'Manuel gönderim':'Kuyruğa ekleme'} · {row.state==='review'?'İnceleme gerekli':'İşleniyor'} · {formatDate(row.updated_at)}</p>
+          <p className="font-mono text-gray-400">Ref: {row.reference}</p>
+          {row.progress.map(p=><p key={p.index}>Alıcı #{p.index+1}: {p.state} {p.code??''} {p.historyId?` · Geçmiş #${p.historyId}`:''} {p.messageId?` · ID: ${p.messageId}`:''}</p>)}
+        </div>)}
+      </section>
       <div className="divide-y divide-gray-700/50 max-h-96 overflow-y-auto">
         {loading ? (
           Array.from({ length: 5 }).map((_, i) => (

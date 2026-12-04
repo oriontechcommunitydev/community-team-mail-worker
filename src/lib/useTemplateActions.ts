@@ -1,3 +1,4 @@
+import { apiFetch } from './apiFetch'
 // Template API hook — API endpoint'leri kullanarak şablon operasyonları yapılır
 
 import { useState, useCallback } from 'react'
@@ -32,7 +33,7 @@ export function useTemplateActions(): UseTemplateActionsResult {
       setLoading(true)
       clearMessages()
       try {
-        const response = await fetch(`${API_BASE}/templates`, {
+        const response = await apiFetch(`${API_BASE}/templates`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -69,7 +70,7 @@ export function useTemplateActions(): UseTemplateActionsResult {
       setLoading(true)
       clearMessages()
       try {
-        const response = await fetch(`${API_BASE}/templates/${id}`, {
+        const response = await apiFetch(`${API_BASE}/templates/${id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(updates),
@@ -99,7 +100,7 @@ export function useTemplateActions(): UseTemplateActionsResult {
       setLoading(true)
       clearMessages()
       try {
-        const response = await fetch(`${API_BASE}/templates/${id}`, {
+        const response = await apiFetch(`${API_BASE}/templates/${id}`, {
           method: 'DELETE',
         })
 
@@ -126,7 +127,7 @@ export function useTemplateActions(): UseTemplateActionsResult {
     setLoading(true)
     setError(null)
     try {
-      const response = await fetch(`${API_BASE}/templates`)
+      const response = await apiFetch(`${API_BASE}/templates`)
       if (!response.ok) {
         throw new Error('Şablonlar yüklenemedi')
       }
@@ -146,7 +147,7 @@ export function useTemplateActions(): UseTemplateActionsResult {
       setLoading(true)
       setError(null)
       try {
-        const response = await fetch(`${API_BASE}/templates/${id}`)
+        const response = await apiFetch(`${API_BASE}/templates/${id}`)
         if (!response.ok) {
           throw new Error('Şablon yüklenemedi')
         }

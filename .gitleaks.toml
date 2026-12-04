@@ -1,0 +1,12 @@
+title = "OrionTeamMailWorker secret scanning"
+
+[extend]
+useDefault = true
+
+# Historical Supabase legacy anon JWT has a known public payload, not a
+# service-role credential. Match only this payload (never all JWTs or env files).
+[allowlist]
+description = "Known public Supabase anon JWT payload"
+regexes = [
+  '''^eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZib2thcHB3ZWx5cnZveG5raWdwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzczMDk4NzYsImV4cCI6MjA5Mjg4NTg3Nn0\.[A-Za-z0-9_-]+$'''
+]

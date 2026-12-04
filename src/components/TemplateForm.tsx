@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Loader2, Save, AlertTriangle } from 'lucide-react'
-import { supabase } from '../lib/supabaseClient'
+import { dashboardApi } from '../lib/dashboardApi'
 import type { EmailTemplate } from '../lib/types'
 import PlaceholderHelper from './PlaceholderHelper'
 import TemplatePreview from './TemplatePreview'
@@ -74,9 +74,7 @@ export default function TemplateForm({
       setFetching(true)
       setError(null)
       try {
-        const { data, error: err } = await supabase.from('email_templates').select('*').eq('id', templateId).single()
-        if (err) throw err
-        const t = data as EmailTemplate
+        const {data:t} = await dashboardApi<{data:EmailTemplate}>('/api/templates/'+templateId)
         setTemplateName(t.template_name)
         setTemplateCode(t.template_code)
         setBrevoTemplateId(t.brevo_template_id?.toString() ?? '')
@@ -160,6 +158,7 @@ export default function TemplateForm({
     setError(null)
     setSuccess(null)
 
+    if (isSystem) { setError('Sistem şablonu değiştirilemez'); return }
     if (!validation.formOk) {
       setError('Lütfen zorunlu alanları doğru şekilde doldurun.')
       return
@@ -177,28 +176,10 @@ export default function TemplateForm({
         const normalizedBrevo = brevoTemplateId.trim()
         const brevoId = normalizedBrevo.length === 0 ? null : Number(normalizedBrevo)
 
-        // DB unique kontrolü UI öncesi kontrol: yine de son kontrol API/DB tarafında olmalı.
-        const { error: existsErr, data: existsData } = await supabase
-          .from('email_templates')
-          .select('id')
-          .eq('template_code', normalizedTemplateCode)
-          .maybeSingle()
-
-        if (existsErr) throw existsErr
-        if (existsData) {
-          throw new Error("Bu template_code zaten kullanımda")
-        }
-
-        const { error: err } = await supabase.from('email_templates').insert({
-          template_name: templateName.trim(),
-          template_code: normalizedTemplateCode,
-          brevo_template_id: brevoId,
-          subject: subject.trim(),
-          html_content: htmlContent,
-          is_active: isActive,
-        })
-
-        if (err) throw err
+        await dashboardApi('/api/templates',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+          template_name:templateName.trim(), template_code:normalizedTemplateCode, brevo_template_id:brevoId,
+          subject:subject.trim(), html_content:htmlContent, is_active:isActive,
+        })})
 
         setSuccess('Şablon oluşturuldu')
 
@@ -215,15 +196,9 @@ export default function TemplateForm({
         const normalizedBrevo = brevoTemplateId.trim()
         const brevoId = normalizedBrevo.length === 0 ? null : Number(normalizedBrevo)
 
-        const { error: err } = await supabase.from('email_templates').update({
-          template_name: templateName.trim(),
-          brevo_template_id: brevoId,
-          subject: subject.trim(),
-          html_content: htmlContent,
-          is_active: isActive,
-        }).eq('id', templateId)
-
-        if (err) throw err
+        await dashboardApi('/api/templates/'+templateId,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+          template_name:templateName.trim(),brevo_template_id:brevoId,subject:subject.trim(),html_content:htmlContent,is_active:isActive,
+        })})
 
         setSuccess('Şablon güncellendi')
         setTimeout(() => {
@@ -377,7 +352,7 @@ export default function TemplateForm({
                 <button
                   type="button"
                   onClick={() => void handleSubmit()}
-                  disabled={!validation.formOk || submitting || (mode === 'edit' && !dirty)}
+                  disabled={!validation.formOk || submitting || isSystem || (mode === 'edit' && !dirty)}
                   className="px-4 h-10 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium disabled:bg-gray-700 disabled:text-gray-500 disabled:cursor-not-allowed inline-flex items-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
@@ -387,7 +362,7 @@ export default function TemplateForm({
 
               {mode === 'edit' && isSystem && (
                 <div className="text-xs text-blue-200 bg-blue-900/20 border border-blue-700 rounded-xl p-3">
-                  Sistem şablonu: kod değiştirilemez.
+                  Sistem şablonu: güvenli API üzerinden değiştirilemez.
                 </div>
               )}
             </div>

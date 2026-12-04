@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { Trash2 } from 'lucide-react'
-import { supabase } from '../lib/supabaseClient'
+import { apiFetch } from '../lib/apiFetch'
 
 export default function DeleteTemplateButton({
   templateId,
@@ -26,8 +26,8 @@ export default function DeleteTemplateButton({
 
     setLoading(true)
     try {
-      const { error } = await supabase.from('email_templates').delete().eq('id', templateId)
-      if (error) throw error
+      const response = await apiFetch('/api/templates/' + templateId, { method: 'DELETE' })
+      if (!response.ok) throw new Error('Şablon silinemedi')
       // Silme sonrası UI refresh'i üst component yapar.
       window.location.reload()
     } catch (e) {

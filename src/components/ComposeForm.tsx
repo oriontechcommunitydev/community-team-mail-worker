@@ -1,12 +1,15 @@
+import { apiFetch } from '../lib/apiFetch'
 // ComposeForm — Gmail benzeri manuel mail gönderim formu
 
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
-import { supabase } from '../lib/supabaseClient'
+import { useEffect, useMemo, useState, useRef } from 'react'
+import { dashboardApi } from '../lib/dashboardApi'
 import type { Recipient, SendResult, EmailTemplate } from '../lib/types'
 import RecipientInput from './RecipientInput'
 import ComposeEditor from './ComposeEditor'
+import SenderLogo from './SenderLogo'
+import { brandingFromSettings, type EmailBranding } from '../lib/templateEngine'
 import { Loader2, Trash2 } from 'lucide-react'
 
 
@@ -19,10 +22,7 @@ function isValidEmail(email: string): boolean {
   return EMAIL_REGEX.test(email)
 }
 
-interface SenderInfo {
-  name: string
-  email: string
-}
+type SenderInfo = EmailBranding & { email: string }
 
 type ToPayload = Array<{ email: string; name: string; type: Recipient['type'] }>
 
@@ -60,7 +60,20 @@ function SendResultPanel({ result }: { result: SendResult }) {
   )
 }
 
+async function draftKey(payload:string):Promise<string>{
+  // Persist only a digest and UUID across reloads; never store mail content.
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload)))).map(x=>x.toString(16).padStart(2,'0')).join('')
+  const slot='mail-request:'+digest
+  const existing=sessionStorage.getItem(slot)
+  if(existing)return existing
+  const key=crypto.randomUUID();sessionStorage.setItem(slot,key);return key
+}
+async function retireDraft(payload:string){
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload)))).map(x=>x.toString(16).padStart(2,'0')).join('')
+  sessionStorage.removeItem('mail-request:'+digest)
+}
 export default function ComposeForm() {
+  const inFlight=useRef(false)
   const [toRecipients, setToRecipients] = useState<Recipient[]>([])
   const [ccRecipients, setCcRecipients] = useState<Recipient[]>([])
   const [showCC, setShowCC] = useState<boolean>(false)
@@ -68,6 +81,7 @@ export default function ComposeForm() {
   const [htmlContent, setHtmlContent] = useState<string>('')
 
   const [senderInfo, setSenderInfo] = useState<SenderInfo | null>(null)
+  const [senderLoading,setSenderLoading] = useState(true)
 
   const [isSending, setIsSending] = useState<boolean>(false)
   const [sendResult, setSendResult] = useState<SendResult | null>(null)
@@ -82,77 +96,16 @@ export default function ComposeForm() {
 
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        const { data, error } = await supabase
-          .from('email_settings')
-          .select('setting_key, setting_value')
-
-        if (error || !data) return
-
-        const map = data.reduce<Record<string, string>>((acc, row) => {
-          acc[row.setting_key] = row.setting_value ?? ''
-          return acc
-        }, {})
-
-        setSenderInfo({
-          name: map['sender_name'] ?? '',
-          email: map['sender_email'] ?? '',
-        })
-      } catch {
-        // ignore
-      }
-    }
-
-    void load()
+    let active = true
+    void dashboardApi<{data:Record<string,string>}>('/api/settings').then(({data}) => {
+      if (active) setSenderInfo({...brandingFromSettings(data),email:data.sender_email})
+    }).catch(err => { if(active) setError(err instanceof Error ? err.message : 'Ayarlar yüklenemedi') }).finally(()=>{if(active) setSenderLoading(false)})
+    void dashboardApi<{data:EmailTemplate[]}>('/api/templates').then(({data}) => {
+      if(active) setTemplates(data.filter(t=>t.is_active))
+    }).catch(err => { if(active) setError(err instanceof Error ? err.message : 'Şablonlar yüklenemedi') })
+      .finally(()=>{if(active) setLoadingTemplates(false)})
+    return ()=>{active=false}
   }, [])
-
-
-  // ── Şablonları Yükle ──────────────────────────────────────
-  useEffect(() => {
-    const loadTemplates = async () => {
-      setLoadingTemplates(true)
-      try {
-        const { data, error } = await supabase
-          .from('email_templates')
-          .select('*')
-          .eq('is_active', true)
-          .order('template_name', { ascending: true })
-
-        if (error || !data) {
-          console.error('Şablonlar yüklenemedi:', error)
-          setTemplates([])
-        } else {
-          setTemplates(data as EmailTemplate[])
-        }
-      } catch (err) {
-        console.error('Şablonları yükleme hatası:', err)
-        setTemplates([])
-      } finally {
-        setLoadingTemplates(false)
-      }
-    }
-
-    void loadTemplates()
-  }, [])
-
-
-
- {/*} useEffect(() => {
-    const load = async () => {
-      try {
-        const resp = await fetch('/api/settings')
-
-        if (!resp.ok) throw new Error('Ayarlar yüklenemedi')
-        const json = (await resp.json()) as EmailSettings
-        setSenderInfo({ name: json.sender_name, email: json.sender_email })
-      } catch {
-        setSenderInfo(null)
-      }
-    }
-
-    void load()
-  }, [])*/}
 
   const canSend = useMemo(() => {
     if (isSending) return false
@@ -199,7 +152,8 @@ export default function ComposeForm() {
 
 
   const handleEnqueue = async () => {
-    if (!canSend) return
+    if (!canSend || inFlight.current) return
+    inFlight.current=true
 
     setIsSending(true)
     setError(null)
@@ -217,15 +171,10 @@ export default function ComposeForm() {
         ? ccRecipients.map((r) => ({ email: r.email, name: r.name }))
         : []
 
-      const resp = await fetch('/api/queue/enqueue-manual', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: toPayload,
-          cc: ccPayload,
-          subject: subject.trim(),
-          html_content: htmlContent,
-        }),
+      const payload = JSON.stringify({to:toPayload,cc:ccPayload,subject:subject.trim(),html_content:htmlContent})
+      const key = await draftKey(payload)
+      const resp = await apiFetch('/api/queue/enqueue-manual', {
+        method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key},body:payload,
       })
 
       const text = await resp.text()
@@ -235,24 +184,27 @@ export default function ComposeForm() {
       try {
         data = JSON.parse(text)
       } catch {
-        throw new Error(`Yanıt işlenemedi: ${text.slice(0, 200)}`)
+        throw new Error('Sunucu yanıtı işlenemedi; aynı taslağı tekrar kontrol edin.')
       }
 
       if (!resp.ok || !data.success) {
         throw new Error(data.error ?? `HTTP ${resp.status}`)
       }
 
-      setEnqueueResult(data.message ?? 'Mail kuyruga eklendi')
+      await retireDraft(payload)
       handleClear()
+      setEnqueueResult(data.message ?? 'Mail kuyruga eklendi')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Kuyruğa ekleme hatası')
     } finally {
+      inFlight.current=false
       setIsSending(false)
     }
   }
 
   const handleSend = async () => {
-    if (!canSend) return
+    if (!canSend || inFlight.current) return
+    inFlight.current=true
 
     setEnqueueResult(null)
 
@@ -275,15 +227,10 @@ export default function ComposeForm() {
         ? ccRecipients.map((r) => ({ email: r.email, name: r.name }))
         : []
 
-      const resp = await fetch('/api/compose/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: toPayload,
-          cc: ccPayload,
-          subject: subject.trim(),
-          html_content: htmlContent,
-        }),
+      const payload = JSON.stringify({to:toPayload,cc:ccPayload,subject:subject.trim(),html_content:htmlContent})
+      const key = await draftKey(payload)
+      const resp = await apiFetch('/api/compose/send', {
+        method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key},body:payload,
       })
 
       // ✅ Güvenli parse — boş response'a karşı koruma
@@ -297,18 +244,20 @@ export default function ComposeForm() {
       try {
         data = JSON.parse(text) as SendResult & { error?: string }
       } catch {
-        throw new Error(`Yanıt işlenemedi: ${text.slice(0, 200)}`)
+        throw new Error('Sunucu yanıtı işlenemedi; aynı taslağı tekrar kontrol edin.')
       }
 
       if (!resp.ok) {
         throw new Error(data.error ?? `HTTP ${resp.status}`)
       }
 
+      // A partial result remains bound to its original key; no blind retry.
+      if(data.success){await retireDraft(payload);handleClear()}
       setSendResult(data)
-      handleClear()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gönderim hatası')
     } finally {
+      inFlight.current=false
       setIsSending(false)
     }
   }
@@ -330,15 +279,9 @@ export default function ComposeForm() {
           <div className="text-sm font-medium text-gray-200">Gönderen</div>
           <div className="bg-gray-900 border border-gray-700 rounded-xl p-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center overflow-hidden">
-                <img
-                  src="https://vbokappwelyrvoxnkigp.supabase.co/storage/v1/object/public/Orion%20Tech%20Community/orion-tech-community-logo/1000232283.png"
-                  alt="Orion Tech Community"
-                  className="w-full h-full object-cover"
-                />
-              </div>
+              <SenderLogo url={senderInfo?.sender_logo_url} name={senderInfo?.sender_name ?? 'Community'}/>
               <div>
-                <div className="text-sm text-white font-medium">{senderInfo ? senderInfo.name : 'Yükleniyor...'}</div>
+                <div className="text-sm text-white font-medium">{senderInfo ? senderInfo.sender_name : senderLoading ? 'Yükleniyor...' : 'Gönderici bilgisi alınamadı'}</div>
                 {/*<div className="text-xs text-gray-400 font-mono">{senderInfo ? senderInfo.email : ''}</div>*/}
               </div>
             </div>
@@ -424,7 +367,7 @@ export default function ComposeForm() {
 
         <div className="space-y-2">
           <div className="text-sm font-medium text-gray-200">Mesaj *</div>
-          <ComposeEditor value={htmlContent} onChange={setHtmlContent} />
+          <ComposeEditor value={htmlContent} onChange={setHtmlContent} settings={senderInfo} loadingSettings={senderLoading} />
         </div>
 
         {error && (

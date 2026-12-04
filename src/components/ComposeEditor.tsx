@@ -2,65 +2,25 @@
 
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
-import { supabase } from '../lib/supabaseClient'
-import type { EmailSettings } from '../lib/types'
-import { wrapWithEmailLayout } from '../lib/templateEngine'
+import { useMemo, useState } from 'react'
+import { dashboardApi } from '../lib/dashboardApi'
+import type { EmailTemplate } from '../lib/types'
+import { wrapWithEmailLayout, type EmailBranding } from '../lib/templateEngine'
 
 interface ComposeEditorProps {
   value: string
   onChange: (html: string) => void
+  settings: EmailBranding | null
+  loadingSettings: boolean
 }
 
 type PreviewMode = 'desktop' | 'mobile'
 
-export default function ComposeEditor({ value, onChange }: ComposeEditorProps) {
+export default function ComposeEditor({ value, onChange, settings, loadingSettings }: ComposeEditorProps) {
   const [tab, setTab] = useState<'edit' | 'preview'>('edit')
   const [previewMode, setPreviewMode] = useState<PreviewMode>('desktop')
-  const [settings, setSettings] = useState<EmailSettings | null>(null)
-  const [loadingSettings, setLoadingSettings] = useState<boolean>(true)
+  const [loadError,setLoadError] = useState('')
   const [confirmClear, setConfirmClear] = useState<boolean>(false)
-
-  useEffect(() => {
-    const load = async () => {
-      setLoadingSettings(true)
-      try {
-        const { data, error } = await supabase
-          .from('email_settings')
-          .select('setting_key, setting_value')
-
-        if (error || !data) {
-          setSettings(null)
-          return
-        }
-
-        const map = data.reduce<Record<string, string>>((acc, row) => {
-          acc[row.setting_key] = row.setting_value ?? ''
-          return acc
-        }, {})
-
-        const next: EmailSettings = {
-          brevo_api_key: map['brevo_api_key'] ?? '',
-          sender_email: map['sender_email'] ?? '',
-          sender_name: map['sender_name'] ?? '',
-          daily_limit: parseInt(map['daily_limit'] ?? '300', 10),
-          retry_limit: parseInt(map['retry_limit'] ?? '3', 10),
-          enabled: map['enabled'] === 'true',
-          sender_logo_url: map['sender_logo_url'] ?? null,
-          sender_website: map['sender_website'] ?? null,
-          sender_address: map['sender_address'] ?? null,
-        }
-
-        setSettings(next)
-      } catch {
-        setSettings(null)
-      } finally {
-        setLoadingSettings(false)
-      }
-    }
-
-    void load()
-  }, [])
 
   const previewHtml = useMemo(() => {
     if (!settings) return value
@@ -88,25 +48,19 @@ export default function ComposeEditor({ value, onChange }: ComposeEditorProps) {
     }
 
     try {
-      const { data, error } = await supabase
-        .from('email_templates')
-        .select('html_content')
-        // Mevcut şemaya göre alan adı: template_code (repo server tarafında da template_code kullanılıyor)
-        // Eğer tabloda farklı isim varsa, tek noktadan güncellenir.
-        .eq('template_code', templateKey)
-        .maybeSingle()
-
-      if (error || !data) return
-      const nextHtml = (data as { html_content?: string }).html_content ?? ''
+      const {data} = await dashboardApi<{data:EmailTemplate[]}>('/api/templates')
+      const aliases: Record<string,string[]> = {welcome:['welcome','welcome_member'],announcement:['announcement','announcement_general'],other:['other']}
+      const template = data.find(t=>t.is_active && aliases[templateKey]?.includes(t.template_code))
+      if (!template) { setLoadError('Aktif şablon bulunamadı.'); return }
+      setLoadError('')
+      const nextHtml = template.html_content
 
       if (value.trim().length > 0) {
         setConfirmClear(false)
       }
 
       onChange(nextHtml)
-    } catch {
-      // sessizce başarısız
-    }
+    } catch(err) { setLoadError(err instanceof Error ? err.message : 'Şablon alınamadı') }
   }
 
 
@@ -114,6 +68,7 @@ export default function ComposeEditor({ value, onChange }: ComposeEditorProps) {
 
   return (
     <div className="space-y-3">
+      {loadError && <p role="alert" className="text-red-400 text-sm">{loadError}</p>}
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -260,14 +215,14 @@ export default function ComposeEditor({ value, onChange }: ComposeEditorProps) {
               </button>
             </div>
             <div className="text-xs text-gray-500">
-              {loadingSettings ? 'Gönderici ayarları yükleniyor...' : 'wrapWithEmailLayout uygulanmış önizleme'}
+              {loadingSettings ? 'Gönderici ayarları yükleniyor...' : settings ? 'Markalı gönderim önizlemesi' : 'Gönderici ayarları alınamadı; yalnızca içerik'}
             </div>
           </div>
 
           <div className={effectiveMobileClass}>
             <iframe
               title="Mail önizleme"
-              sandbox="allow-same-origin"
+              sandbox="" referrerPolicy="no-referrer"
               className="w-full min-h-[500px] bg-white rounded-xl border border-gray-200"
               srcDoc={previewHtml}
             />

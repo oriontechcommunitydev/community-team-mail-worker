@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase'
 import type { EmailTemplate } from '../../src/lib/types'
 
 export const templatesRouter = Router()
+const TEMPLATE_FIELDS = 'id,template_name,template_code,brevo_template_id,subject,html_content,is_active,created_at'
 
 // Sistem şablonları (değiştirilemez)
 const SYSTEM_TEMPLATE_CODES: ReadonlySet<string> = new Set([
@@ -28,7 +29,7 @@ templatesRouter.get('/templates', async (_req: Request, res: Response) => {
   try {
     const { data, error } = await supabase
       .from('email_templates')
-      .select('*')
+      .select(TEMPLATE_FIELDS)
       .order('template_name', { ascending: true })
 
     if (error) throw error
@@ -37,9 +38,9 @@ templatesRouter.get('/templates', async (_req: Request, res: Response) => {
       success: true,
       data: data as EmailTemplate[],
     })
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Şablonlar yüklenemedi'
-    res.status(500).json({ success: false, error: message })
+  } catch {
+    const message = 'Şablonlar yüklenemedi'
+    res.status(503).json({ success:false, code:'DATABASE_UNAVAILABLE', error:message })
   }
 })
 
@@ -57,9 +58,9 @@ templatesRouter.get('/templates/:id', async (req: Request, res: Response) => {
 
     const { data, error } = await supabase
       .from('email_templates')
-      .select('*')
+      .select(TEMPLATE_FIELDS)
       .eq('id', Number(id))
-      .single()
+      .maybeSingle()
 
     if (error) throw error
     if (!data) {
@@ -71,9 +72,9 @@ templatesRouter.get('/templates/:id', async (req: Request, res: Response) => {
       success: true,
       data: data as EmailTemplate,
     })
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Şablon yüklenemedi'
-    res.status(500).json({ success: false, error: message })
+  } catch {
+    const message = 'Şablon yüklenemedi'
+    res.status(503).json({ success:false, code:'DATABASE_UNAVAILABLE', error:message })
   }
 })
 
@@ -145,7 +146,7 @@ templatesRouter.post('/templates', async (req: Request, res: Response) => {
       subject: subject.trim(),
       html_content,
       is_active,
-    }).select().single()
+    }).select(TEMPLATE_FIELDS).single()
 
     if (error) throw error
 
@@ -154,9 +155,9 @@ templatesRouter.post('/templates', async (req: Request, res: Response) => {
       data: data as EmailTemplate,
       message: 'Şablon başarıyla oluşturuldu',
     })
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Şablon oluşturulamadı'
-    res.status(500).json({ success: false, error: message })
+  } catch {
+    const message = 'Şablon oluşturulamadı'
+    res.status(503).json({ success:false, code:'DATABASE_UNAVAILABLE', error:message })
   }
 })
 
@@ -182,7 +183,7 @@ templatesRouter.patch('/templates/:id', async (req: Request, res: Response) => {
     // Şablonu bul
     const { data: template, error: fetchError } = await supabase
       .from('email_templates')
-      .select('*')
+      .select(TEMPLATE_FIELDS)
       .eq('id', Number(id))
       .single()
 
@@ -260,7 +261,7 @@ templatesRouter.patch('/templates/:id', async (req: Request, res: Response) => {
       .from('email_templates')
       .update(updateData)
       .eq('id', Number(id))
-      .select()
+      .select(TEMPLATE_FIELDS)
       .single()
 
     if (error) throw error
@@ -270,9 +271,9 @@ templatesRouter.patch('/templates/:id', async (req: Request, res: Response) => {
       data: updated as EmailTemplate,
       message: 'Şablon başarıyla güncellendi',
     })
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Şablon güncellenemedi'
-    res.status(500).json({ success: false, error: message })
+  } catch {
+    const message = 'Şablon güncellenemedi'
+    res.status(503).json({ success:false, code:'DATABASE_UNAVAILABLE', error:message })
   }
 })
 
@@ -291,7 +292,7 @@ templatesRouter.delete('/templates/:id', async (req: Request, res: Response) => 
     // Şablonu bul
     const { data: template, error: fetchError } = await supabase
       .from('email_templates')
-      .select('*')
+      .select(TEMPLATE_FIELDS)
       .eq('id', Number(id))
       .single()
 
@@ -321,8 +322,8 @@ templatesRouter.delete('/templates/:id', async (req: Request, res: Response) => 
       success: true,
       message: 'Şablon başarıyla silindi',
     })
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Şablon silinemedi'
-    res.status(500).json({ success: false, error: message })
+  } catch {
+    const message = 'Şablon silinemedi'
+    res.status(503).json({ success:false, code:'DATABASE_UNAVAILABLE', error:message })
   }
 })

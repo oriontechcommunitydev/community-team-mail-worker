@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { Rocket, Loader2, CheckCircle, AlertCircle } from 'lucide-react'
-import { processEmailQueue } from '../lib/worker'
+import { apiFetch } from '../lib/apiFetch'
 import { WorkerResult } from '../lib/types'
 
 interface TriggerButtonProps {
@@ -21,7 +21,9 @@ export default function TriggerButton({ onComplete }: TriggerButtonProps) {
     setResult(null)
 
     try {
-      const res = await processEmailQueue()
+      const response = await apiFetch('/api/process-queue', { method: 'POST' })
+      const res = await response.json() as WorkerResult
+      if (!response.ok || !res.success) throw new Error(res.message || 'Kuyruk işlenemedi')
       setResult(res)
       setState('success')
       // Tabloyu yenile

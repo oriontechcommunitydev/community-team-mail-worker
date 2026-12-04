@@ -1,6 +1,8 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { dashboardApi } from '../lib/dashboardApi'
+import { brandingFromSettings, renderTemplate, wrapWithEmailLayout, type EmailBranding } from '../lib/templateEngine'
 import { Eye, Code, Maximize2 } from 'lucide-react'
 
 const EXAMPLE_PARAMS: Record<string, string> = {
@@ -23,11 +25,7 @@ const EXAMPLE_PARAMS: Record<string, string> = {
   birthday_person: 'Mehmet Demir',
 }
 
-function renderVars(html: string) {
-  return html.replace(/\{\{(\w+)\}\}/g, (_m, key: string) => {
-    return Object.prototype.hasOwnProperty.call(EXAMPLE_PARAMS, key) ? EXAMPLE_PARAMS[key] : ''
-  })
-}
+
 
 export default function TemplatePreview({
   htmlContent,
@@ -37,10 +35,24 @@ export default function TemplatePreview({
   const [tab, setTab] = useState<'preview' | 'raw'>('preview')
   const [open, setOpen] = useState(false)
 
-  const rendered = useMemo(() => renderVars(htmlContent), [htmlContent])
+  const [branding,setBranding]=useState<EmailBranding|null>(null)
+  const [brandError,setBrandError]=useState('')
+  useEffect(()=>{
+    let active=true
+    void dashboardApi<{data:Record<string,string>}>('/api/settings')
+      .then(({data})=>{if(active)setBranding(brandingFromSettings(data))})
+      .catch(()=>{if(active)setBrandError('Gönderici ayarları yüklenemedi; yalnızca şablon içeriği gösteriliyor.')})
+    return ()=>{active=false}
+  },[])
+  const rendered = useMemo(() => {
+    const html=renderTemplate(htmlContent,EXAMPLE_PARAMS)
+    return branding?wrapWithEmailLayout(html,branding):html
+  },[htmlContent,branding])
 
   const content = (
     <div className="space-y-3">
+      {brandError && <p role="alert" className="text-xs text-amber-300">{brandError}</p>}
+      {!branding && !brandError && <p className="text-xs text-gray-400">Gönderici ayarları yükleniyor...</p>}
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -85,7 +97,7 @@ export default function TemplatePreview({
           <iframe
             title="template-preview"
             className="w-full min-h-[260px]"
-            sandbox="allow-same-origin"
+            sandbox="" referrerPolicy="no-referrer"
             srcDoc={rendered}
           />
         </div>

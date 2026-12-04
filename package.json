@@ -3,11 +3,20 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  
   "scripts": {
-    "dev"  : "vite",
+    "dev": "vite",
     "build": "node node_modules/vite/bin/vite.js build",
-    "start": "node node_modules/tsx/dist/cli.mjs server/index.ts"
+    "start": "node node_modules/tsx/dist/cli.mjs server/index.ts",
+    "test:security": "tsx --test server/tests/mailAuthorization.test.ts",
+    "test:queue": "tsx --test server/tests/queueProcessor.test.ts",
+    "test:dashboard": "tsx --test server/tests/dashboard.test.ts",
+    "test:idempotency": "tsx --test server/tests/manualIdempotency.test.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "node scripts/lint.mjs",
+    "test:contract": "tsx --test server/tests/templateContract.test.ts",
+    "test:health": "tsx --test server/tests/readiness.test.ts",
+    "test": "node --import ./server/tests/noExternalNetwork.mjs --import tsx --test server/tests/*.test.ts",
+    "audit:deps": "npm audit --audit-level=high"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.106.1",
@@ -29,10 +38,8 @@
     "tailwindcss": "4.1.17",
     "tsx": "^4.22.3",
     "typescript": "5.9.3",
-    "vite": "7.3.2",
+    "vite": "7.3.8",
     "vite-plugin-singlefile": "2.3.0",
     "zod": "^4.4.3"
   }
 }
-
-

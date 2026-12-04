@@ -1,10 +1,10 @@
 import { Router } from 'express'
 import { z } from 'zod'
 
-import { supabase } from '../../src/lib/supabaseClient'
+import { supabase } from '../lib/supabase'
 
 const querySchema = z.object({
-  page: z.coerce.number().int().min(1).optional().default(1),
+  page: z.coerce.number().int().min(1).max(10000).optional().default(1),
   limit: z.coerce.number().int().min(1).max(100).optional().default(20),
 })
 
@@ -39,17 +39,18 @@ composeHistoryRouter.get('/', async (req, res) => {
 
   const { data, error, count } = await supabase
     .from('manual_emails')
-    .select('*', { count: 'exact' })
+    .select('id,sender_name,sender_email,to_emails,cc_emails,subject,html_content,status,brevo_message_ids,error_message,sent_by,sent_at,created_at', { count: 'exact' })
     .order('created_at', { ascending: false })
     .range(from, from + limit - 1)
 
   if (error) {
-    return res.status(500).json({ error: error.message })
+    return res.status(503).json({ success:false,code:'DATABASE_UNAVAILABLE',error:'Geçmiş alınamadı' })
   }
 
-  const rows = (data ?? []) as ManualEmailRow[]
+  const rows = ((data ?? []) as ManualEmailRow[]).map(row=>({...row,error_message:row.error_message?'Gönderim hatası; sunucu kayıtlarını kontrol edin.':null}))
 
   return res.status(200).json({
+    success: true,
     data: rows,
     total: count ?? 0,
     page,
@@ -75,15 +76,15 @@ composeHistoryRouter.delete('/:id', async (req, res) => {
       .eq('id', id)
 
     if (error) {
-      return res.status(500).json({ success: false, error: error.message })
+      return res.status(500).json({ success: false, error: 'Geçmiş silinemedi' })
     }
 
     return res.status(200).json({
       success: true,
       message: 'Mail başarıyla silindi'
     })
-  } catch (err) {
-    const errorMsg = err instanceof Error ? err.message : 'Bilinmeyen hata'
+  } catch {
+    const errorMsg = 'Geçmiş silinemedi'
     return res.status(500).json({ success: false, error: errorMsg })
   }
 })

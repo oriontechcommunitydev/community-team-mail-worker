@@ -79,9 +79,9 @@ The worker keeps track of delivery attempts for every queued email.
 
 Retry behavior is based on the type of Brevo/API failure:
 
-* **4xx responses:** treated as non-retryable client errors
-* **5xx responses:** treated as retryable server errors
-* **Network errors / timeouts:** retryable
+* **HTTP 429:** bounded retry after a definite rate-limit rejection
+* **Other definite 4xx rejections:** terminal failure (HTTP 408 requires review)
+* **5xx / network errors / timeouts:** uncertain outcome; retain claim for manual review
 * Maximum attempts are controlled through the `retry_limit` setting
 
 This prevents permanently invalid requests from being retried indefinitely while still allowing temporary infrastructure failures to recover automatically.
@@ -615,10 +615,7 @@ OrionTeamMailWorker/
 │   │   └── ...
 │   │
 │   ├── lib/
-│   │   ├── brevo.ts
-│   │   ├── worker.ts
 │   │   ├── templateEngine.ts
-│   │   ├── settingsLoader.ts
 │   │   ├── supabaseClient.ts
 │   │   ├── useTemplateActions.ts
 │   │   └── types.ts
@@ -633,6 +630,10 @@ OrionTeamMailWorker/
 ├── server/
 │   ├── lib/
 │   │   ├── supabase.ts
+│   │   ├── brevo.ts
+│   │   ├── queueProcessor.ts
+│   │   ├── queueWorker.ts
+│   │   ├── cronAuthorization.ts
 │   │   └── settingsLoader.ts
 │   │
 │   ├── routes/
@@ -652,7 +653,6 @@ OrionTeamMailWorker/
 ├── package.json
 ├── tsconfig.json
 ├── vite.config.ts
-├── vercel.json
 └── index.html
 ```
 
@@ -697,7 +697,7 @@ OrionTeamMailWorker/
 
 * Vercel-compatible frontend build
 * Express server runtime
-* Vercel Cron configuration
+* Optional scheduler on the always-on Express host
 
 ---
 
@@ -731,30 +731,61 @@ cd OrionTeamMailWorker
 Install dependencies:
 
 ```bash
-npm install
+npm ci
 ```
 
 ---
 
 # Environment Variables
 
-The frontend uses Vite environment variables:
+Copy `.env.example` to `.env` for local development, then fill in the values
+locally. Never commit the filled file. Install dependencies with `npm ci`;
+`node_modules/` and `dist/` are generated locally and are not source files.
 
-```env
-VITE_SUPABASE_URL=...
-VITE_SUPABASE_ANON_KEY=...
+| Variable | Location | Purpose |
+| --- | --- | --- |
+| `VITE_SUPABASE_URL` | Browser build | Public Supabase project URL |
+| `VITE_SUPABASE_ANON_KEY` | Browser build | Public legacy anon key (or publishable key) |
+| `SUPABASE_URL` | Express host | Supabase project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Express host only | Privileged server database access |
+| `CRON_SECRET` | Server scheduler only | Scheduled queue authentication |
+| `QUEUE_CRON_ENABLED` | Express host | Optional five-minute timer; defaults to false |
+
+The browser and server must point to the same intended Supabase project.
+Set both VITE variables in the hosting build environment **before** building the
+frontend. There is no hardcoded project fallback. The service-role key, cron
+secret and Brevo key must never be prefixed with VITE_ or included in browser
+bundles. The Supabase anon/publishable key is public by design; access still
+depends on database grants and RLS.
+
+Email-specific configuration currently comes from the restricted `email_settings`
+table. Do not expose provider credentials to the browser. Keep the Brevo key
+restricted to server access (issues #2/#3).
+
+For the local Express process with Node 22+, load the ignored environment file:
+
+```bash
+node --env-file=.env --import tsx server/index.ts
 ```
 
-The Express backend requires:
+In production, configure the server variables in the hosting dashboard and
+run `npm start` after `npm ci` and `npm run build`.
 
-```env
-SUPABASE_URL=...
-SUPABASE_SERVICE_ROLE_KEY=...
-```
+## Secret scanning and incident response
 
-Do not commit real credentials, service-role keys, or provider secrets to source control.
+The Secret scanning workflow checks tracked files and scans fetched Git
+history with Gitleaks on PRs, main pushes and manual runs. Findings are
+redacted in logs. Only the known historical public Supabase anon JWT payload
+is allowlisted; never allowlist all JWTs, env files, or credentials.
 
-Email-specific configuration is loaded from the `email_settings` table.
+If a real credential is detected, revoke/rotate it at the provider first,
+update hosting environment settings, verify service health, then coordinate
+any required history cleanup with maintainers. Deleting a file in a new commit
+does not erase previous commits. Record the finding and rotation status without
+copying credential values into GitHub issues or logs.
+
+See [Gitleaks](https://github.com/gitleaks/gitleaks). Enable the secret-scan
+status check as a required check on main if branch protection is available.
 
 ---
 
@@ -808,7 +839,7 @@ http://localhost:3000
 Start the backend:
 
 ```bash
-npx tsx server/index.ts
+node --env-file=.env --import tsx server/index.ts
 ```
 
 The API server listens on:
@@ -955,13 +986,7 @@ Current development tasks and remaining work.
 
 The repository contains both frontend and backend implementations, with some operations currently accessing Supabase directly from React while other operations use the Express API.
 
-The repository also contains a Vercel Cron configuration for:
-
-```text
-/api/process-queue
-```
-
-Before relying on scheduled queue processing in a production deployment, verify that this endpoint is exposed by the deployed runtime.
+The queue scheduler runs on the Express host. See [server/README.md](server/README.md) for deployment and migration prerequisites.
 
 ---
 
@@ -1002,3 +1027,9 @@ The architecture and functionality described above reflect the current implement
 ## License
 
 A license has not yet been specified in the repository.
+
+
+**Queue deployment:** See [server/README.md](server/README.md) for the required shared database migration, server-only queue endpoint and opt-in scheduler. The Vercel cron configuration is removed because it did not route to the Express backend.
+
+## Release and readiness
+See [deployment runbook](docs/deployment.md) for CI, health endpoints, scheduler modes and rollout prerequisites. No live deployment is performed by repository CI.

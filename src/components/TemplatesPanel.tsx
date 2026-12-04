@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { RefreshCw, FileText, Loader2 } from 'lucide-react'
-import { supabase } from '../lib/supabaseClient'
+import { dashboardApi } from '../lib/dashboardApi'
 import type { EmailTemplate } from '../lib/types'
 import TemplateCard from './TemplateCard'
 import TemplateForm from './TemplateForm'
@@ -41,25 +41,10 @@ export default function TemplatesPanel() {
     setError(null)
 
     try {
-      // Vite+React (client) tarafında arama: template_name veya template_code iltelemesi için basit ilke
-      // Supabase'de ILIKE ile arama yapıyoruz.
-      let q = supabase.from('email_templates').select('*').order('template_name', { ascending: true })
-
-      const trimmed = query.trim()
-      if (trimmed.length > 0) {
-        // OR koşulu: (template_name ilike) OR (template_code ilike)
-        q = q.or(`template_name.ilike.%${trimmed}%,template_code.ilike.%${trimmed}%`)
-      }
-
-      if (activeFilter !== 'all') {
-        const isActive = activeFilter === 'true'
-        q = q.eq('is_active', isActive)
-      }
-
-      const { data, error: err } = await q
-      if (err) throw err
-
-      setTemplates((data as EmailTemplate[]) ?? [])
+      const {data} = await dashboardApi<{data:EmailTemplate[]}>('/api/templates')
+      const term = query.trim().toLocaleLowerCase('tr')
+      setTemplates(data.filter(t=>(!term || [t.template_name,t.template_code].some(v=>v.toLocaleLowerCase('tr').includes(term))) &&
+        (activeFilter === 'all' || t.is_active === (activeFilter === 'true'))))
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Şablonlar yüklenemedi'
       setError(msg)

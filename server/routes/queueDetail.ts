@@ -3,7 +3,8 @@ import { z } from 'zod'
 
 import { supabase } from '../lib/supabase'
 import { loadEmailSettings } from '../lib/settingsLoader'
-import { renderTemplate, renderSubject, wrapWithEmailLayout } from '../../src/lib/templateEngine'
+import { renderQueueTemplate, TemplateContractError } from '../lib/templateContract'
+import { wrapWithEmailLayout } from '../../src/lib/templateEngine'
 import type { EmailQueueItem, EmailTemplate } from '../../src/lib/types'
 
 const router = Router()
@@ -42,10 +43,10 @@ router.get('/queue/:id/detail', async (req, res) => {
     let settings
     try {
       settings = await loadEmailSettings(supabase)
-    } catch (err) {
+    } catch {
       res.status(500).json({
         success: false,
-        error: 'Ayarlar yüklenemedi: ' + (err instanceof Error ? err.message : 'Bilinmeyen'),
+        error: 'Ayarlar yüklenemedi',
       })
       return
     }
@@ -55,12 +56,13 @@ router.get('/queue/:id/detail', async (req, res) => {
       .from('email_queue')
       .select('*')
       .eq('id', queueId)
-      .single()
+      .maybeSingle()
 
-    if (fetchError || !queueItem) {
+    if (fetchError) { res.status(503).json({success:false,code:'DATABASE_UNAVAILABLE',error:'Kuyruk okunamadı'}); return }
+    if (!queueItem) {
       res.status(404).json({
         success: false,
-        error: fetchError?.message ?? 'Mail kuyruk item bulunamadı',
+        error: 'Mail kuyruk item bulunamadı',
       })
       return
     }
@@ -73,9 +75,10 @@ router.get('/queue/:id/detail', async (req, res) => {
       .select('*')
       .eq('template_code', item.template_code)
       .eq('is_active', true)
-      .single()
+      .maybeSingle()
 
-    if (templateError || !templateData) {
+    if (templateError) { res.status(503).json({success:false,code:'DATABASE_UNAVAILABLE',error:'Şablon okunamadı'}); return }
+    if (!templateData) {
       const errMsg = `Template bulunamadı: '${item.template_code}'`
       res.status(404).json({ success: false, error: errMsg })
       return
@@ -84,16 +87,16 @@ router.get('/queue/:id/detail', async (req, res) => {
     const template = templateData as EmailTemplate
 
     // ── Render et ──────────────────────────────────────────
-    const renderedHtml = renderTemplate(template.html_content, item.template_params)
-    const wrappedHtml = wrapWithEmailLayout(renderedHtml, settings)
-    const renderedSubject = renderSubject(template.subject, item.template_params)
+    const rendered = renderQueueTemplate(template, item.template_params)
+    const wrappedHtml = wrapWithEmailLayout(rendered.html, settings)
+    const renderedSubject = rendered.subject
 
     const response: QueueDetailResponse = {
       id: item.id,
       status: item.status,
       created_at: item.created_at,
       sent_at: item.sent_at,
-      error_message: item.error_message,
+      error_message: item.error_message ? 'Gönderim hatası; sunucu kayıtlarını kontrol edin.' : null,
       recipient_email: item.recipient_email,
       recipient_name: item.recipient_name,
       subject: renderedSubject,
@@ -102,9 +105,10 @@ router.get('/queue/:id/detail', async (req, res) => {
 
     res.status(200).json({ success: true, data: response })
   } catch (err) {
+    if (err instanceof TemplateContractError) { res.status(422).json({success:false,error:'Şablon parametreleri eksik veya geçersiz'}); return }
     res.status(500).json({
       success: false,
-      error: err instanceof Error ? err.message : 'Sunucu hatası',
+      error: 'Sunucu hatası',
     })
   }
 })

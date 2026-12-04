@@ -15,6 +15,9 @@ export interface EmailQueueItem {
   brevo_message_id: string | null
   created_at: string
   updated_at: string
+  next_attempt_at?: string
+  delivery_claimed_at?: string | null
+  cc_emails?: Array<{ email: string; name?: string }> | null
 }
 
 export interface EmailTemplate {
@@ -86,7 +89,7 @@ export interface WorkerResult {
   message: string
 }
 
-export type StatusFilter = 'all' | 'pending' | 'sent' | 'failed'
+export type StatusFilter = 'all' | 'pending' | 'sent' | 'failed' | 'review'
 
 export interface QueueResponse {
   data: EmailQueueItem[]
