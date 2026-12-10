@@ -50,3 +50,21 @@ test('manual payload rejects bad recipients, duplicates, empty content and exces
   const parsed = manualPayloadSchema.parse({ ...valid, sent_by: 'forged' })
   assert.equal('sent_by' in parsed, false)
 })
+
+test('verified server role is required on every request; client metadata and anonymous users cannot grant access',async()=>{
+ let role:unknown='admin',anonymous=false,verified=true,calls=0
+ const app=express()
+ app.use('/api',requireMailOperator(async()=>verified?{id:'synthetic-user',app_metadata:{mail_role:role},user_metadata:{mail_role:'admin'},is_anonymous:anonymous}:null))
+ app.get('/api/session',(_req,res)=>{calls++;res.json({role:res.locals.operator.role})})
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening')
+ try{
+  const address=server.address();assert.ok(address&&typeof address!=='string')
+  const request=()=>fetch('http://127.0.0.1:'+address.port+'/api/session',{headers:{Authorization:'Bearer same-session'}})
+  const allowed=await request();assert.equal(allowed.status,200);assert.deepEqual(await allowed.json(),{role:'admin'})
+  for(const value of [undefined,null,'member','SUPER_ADMIN','ADMIN',{},true]){role=value;assert.equal((await request()).status,403)}
+  role='admin';anonymous=true;assert.equal((await request()).status,403)
+  anonymous=false;verified=false;assert.equal((await request()).status,401)
+  verified=true;role='operator';assert.equal((await request()).status,200)
+  assert.equal(calls,2)
+ }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()))}
+})

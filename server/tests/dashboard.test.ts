@@ -60,3 +60,26 @@ test('browser source contains no direct Supabase table calls', async()=>{
   async function walk(dir:string):Promise<string[]>{const entries=await readdir(dir,{withFileTypes:true});return (await Promise.all(entries.map(e=>e.isDirectory()?walk(join(dir,e.name)):Promise.resolve([join(dir,e.name)])))).flat()}
   for(const file of (await walk('src')).filter(f=>/\.tsx?$/.test(f))){const source=await readFile(file,'utf8');assert.doesNotMatch(source,/supabase\s*\.\s*from\s*\(/,file)}
 })
+
+test('log list returns explicit empty, authorized data and failures without exposing raw audit payloads',async()=>{
+ let mode='data',reads=0
+ const db={from:(table:string)=>{
+  reads++
+  const result=()=>mode==='down'?{data:null,count:null,error:{message:'private provider payload'}}:mode==='missing-count'?{data:[],count:null,error:null}:table==='email_send_logs'?{data:mode==='empty'?[]:[{id:1,queue_id:2,recipient_email:'synthetic@example.invalid',template_code:'portal_task_assigned',event_type:'sent',event_data:{secret:'private-token',attempt:1},created_at:'2026-12-10T12:00:00Z'}],count:mode==='empty'?0:1,error:null}:table==='email_queue'?{data:[{id:2,recipient_name:'Fixture',recipient_email:'synthetic@example.invalid'}],error:null}:{data:[],error:null}
+  const chain={select:()=>chain,is:()=>chain,in:()=>chain,order:()=>chain,range:async()=>result(),then:(resolve:(v:unknown)=>unknown)=>resolve(result())}
+  return chain
+ }} as unknown as SupabaseClient
+ const app=express();app.use('/api',requireMailOperator(async token=>({id:token,app_metadata:{mail_role:token}})),createDashboardRouter(db))
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening')
+ try{
+  const a=server.address();assert.ok(a&&typeof a!=='string')
+  const request=(query='',role='admin')=>fetch('http://127.0.0.1:'+a.port+'/api/logs'+query,{headers:{Authorization:'Bearer '+role}})
+  assert.equal((await request('','member')).status,403);assert.equal(reads,0)
+  for(const invalid of ['?page=0','?page=1&page=2','?page=1e2','?page=100001'])assert.equal((await request(invalid)).status,400)
+  const success=await request();assert.equal(success.status,200);const data=await success.json()
+  assert.equal(data.total,1);assert.equal(data.data[0].recipient_name,'Fixture');assert.equal(data.data[0].template_display_name,'Task Assignment');assert.deepEqual(data.data[0].event_data,{attempt:1})
+  mode='empty';assert.deepEqual(await(await request()).json(),{success:true,total:0,data:[]})
+  mode='missing-count';assert.equal((await request()).status,503)
+  mode='down';const fail=await request();assert.equal(fail.status,503);assert.ok(!(await fail.text()).includes('private provider payload'))
+ }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()))}
+})

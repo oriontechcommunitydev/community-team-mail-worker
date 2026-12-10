@@ -1,6 +1,6 @@
 // Son gönderim logları paneli — email_send_logs tablosunu gösterir
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useMailCleanup } from '../lib/useMailCleanup'
 import { dashboardApi } from '../lib/dashboardApi'
 import { Activity, CheckCircle, XCircle, RefreshCw, Loader2, Trash2 } from 'lucide-react'
@@ -38,28 +38,28 @@ export default function LogsPanel() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  async function fetchLogs() {
-    setLoading(true)
-    setReviewLoading(true)
-    setError(null)
-    try {
-      const {data,total} = await dashboardApi<{data:LogEntry[];total:number}>(`/api/logs?page=${page}`)
-      setLogs(data);setTotal(total)
-      if(page>Math.max(1,Math.ceil(total/50)))setPage(Math.max(1,Math.ceil(total/50)))
-    } catch(err) {
-      setLogs([])
-      setError(err instanceof Error ? err.message : 'Loglar yüklenemedi')
-    } finally { setLoading(false) }
-    try {
-      const {data}=await dashboardApi<{data:typeof reviews}>('/api/delivery-review')
-      setReviews(data);setReviewError('')
-    }catch(err){setReviews([]);setReviewError(err instanceof Error?err.message:'İnceleme kayıtları alınamadı')}
-    finally { setReviewLoading(false) }
-  }
-
-  useEffect(() => {
-    void fetchLogs()
-  }, [page])
+  const logRequest=useRef<AbortController|null>(null)
+  const fetchLogs=useCallback(async()=>{
+    logRequest.current?.abort()
+    const request=new AbortController();logRequest.current=request
+    setLoading(true);setReviewLoading(true);setError(null);setReviewError('')
+    await Promise.all([
+      (async()=>{try{
+        const {data,total}=await dashboardApi<{data:LogEntry[];total:number}>(`/api/logs?page=${page}`,{signal:request.signal})
+        if(request.signal.aborted)return
+        setLogs(data);setTotal(total)
+        const last=Math.max(1,Math.ceil(total/50))
+        if(page>last)setPage(last)
+      }catch(err){if(!request.signal.aborted){setLogs([]);setTotal(0);setError(err instanceof Error?err.message:'Loglar yüklenemedi')}}
+      finally{if(!request.signal.aborted)setLoading(false)}})(),
+      (async()=>{try{
+        const {data}=await dashboardApi<{data:typeof reviews}>('/api/delivery-review',{signal:request.signal})
+        if(!request.signal.aborted)setReviews(data)
+      }catch(err){if(!request.signal.aborted){setReviews([]);setReviewError(err instanceof Error?err.message:'İnceleme kayıtları alınamadı')}}
+      finally{if(!request.signal.aborted)setReviewLoading(false)}})()
+    ])
+  },[page])
+  useEffect(()=>{void fetchLogs();return()=>logRequest.current?.abort()},[fetchLogs])
   const cleanup=useMailCleanup('logs',logs.map(log=>({id:log.id,status:log.event_type})),String(page),()=>void fetchLogs(),'all',loading)
 
   return (
@@ -86,7 +86,7 @@ export default function LogsPanel() {
 
       {error && (
         <div className="m-4 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 text-sm">
-          {error}
+          {error} <button type="button" className="underline" onClick={()=>void fetchLogs()}>Yeniden dene</button>
         </div>
       )}
 

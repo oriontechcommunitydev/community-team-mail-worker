@@ -38,18 +38,20 @@ export const TTC_LOGO_URL = 'https://orion-community-mail-bcze.onrender.com'+TTC
 const legacySenderNames = new Set(['orion tech community','orion community','orion team mail worker'])
 // Only retire the identified legacy settings. Arbitrary custom assets, sites and
 // authored email bodies remain unchanged. TTC fallback is the approved asset.
+export function isRetiredBrandSetting(key:'sender_logo_url'|'sender_website',value:string|null|undefined):boolean {
+  if(!value)return false
+  const safe=safeBrandUrl(value)
+  if(!safe)return true
+  const url=new URL(safe)
+  if(key==='sender_website')return ['oriontechcommunity.com','www.oriontechcommunity.com'].includes(url.hostname)
+  try{return url.hostname.endsWith('.supabase.co')&&decodeURIComponent(url.pathname)==='/storage/v1/object/public/Orion Tech Community/orion-tech-community-logo/orionlogo.png'}catch{return false}
+}
 export function resolveEmailBranding(settings: EmailBranding): EmailBranding {
   const name = settings.sender_name?.trim() || DEFAULT_SENDER_NAME
   const logo = safeBrandUrl(settings.sender_logo_url)
   const website = safeBrandUrl(settings.sender_website)
-  const retiredLogo = logo !== null && (() => {
-    try {
-      const url = new URL(logo)
-      return url.hostname.endsWith('.supabase.co') &&
-        decodeURIComponent(url.pathname) === '/storage/v1/object/public/Orion Tech Community/orion-tech-community-logo/orionlogo.png'
-    } catch { return false }
-  })()
-  const retiredWebsite = website !== null && ['oriontechcommunity.com','www.oriontechcommunity.com'].includes(new URL(website).hostname)
+  const retiredLogo = isRetiredBrandSetting('sender_logo_url',settings.sender_logo_url)
+  const retiredWebsite = isRetiredBrandSetting('sender_website',settings.sender_website)
   const senderName = legacySenderNames.has(name.toLowerCase()) ? DEFAULT_SENDER_NAME : name
   return {
     sender_name: senderName,

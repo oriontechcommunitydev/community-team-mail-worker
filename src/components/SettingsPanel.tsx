@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { brevoStatusText, type BrevoStatus } from '../lib/brevoStatus'
 import { dashboardApi } from '../lib/dashboardApi'
 import SenderLogo from './SenderLogo'
-import { brandingFromSettings, TTC_LOGO_URL } from '../lib/templateEngine'
+import { brandingFromSettings, isRetiredBrandSetting } from '../lib/templateEngine'
 import { Settings, Save, Loader2 } from 'lucide-react'
 
 const fields = [
@@ -54,13 +54,22 @@ export default function SettingsPanel() {
     } catch(err) {setError(err instanceof Error ? err.message : 'Ayar kaydedilemedi')}
     finally {setSaving(null)}
   }
+  async function clearRetired(key:'sender_logo_url'|'sender_website') {
+    setSaving(key);setError('');setNotice('')
+    try{
+      await dashboardApi('/api/settings/retired-brand/'+key,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected:savedValues[key]})})
+      setValues(old=>({...old,[key]:''}));setSavedValues(old=>({...old,[key]:''}))
+      setNotice('Eski marka URL’si temizlendi.')
+    }catch(err){setError(err instanceof Error?err.message:'Temizleme başarısız.')}
+    finally{setSaving(null)}
+  }
   if(loading) return <div className="p-6"><Loader2 className="animate-spin" /></div>
   const branding=brandingFromSettings(savedValues)
   const draftBranding=brandingFromSettings(values)
-  const retiredLogo=!!savedValues.sender_logo_url && branding.sender_logo_url === TTC_LOGO_URL && savedValues.sender_logo_url !== TTC_LOGO_URL
+  const retiredLogo=isRetiredBrandSetting('sender_logo_url',savedValues.sender_logo_url)
   const senderDomain=(values.sender_email??'').split('@').at(-1)?.toLowerCase()
   const sharedSenderDomain=['proton.me','protonmail.com','pm.me','gmail.com','outlook.com','hotmail.com','yahoo.com'].includes(senderDomain??'')
-  const retiredWebsite=!!savedValues.sender_website && !branding.sender_website
+  const retiredWebsite=isRetiredBrandSetting('sender_website',savedValues.sender_website)
   return <section className="min-w-0 wrap-anywhere bg-gray-800 border border-gray-700 rounded-2xl p-5 space-y-5">
     <h2 className="flex gap-2 items-center font-semibold"><Settings size={18}/> Sistem Ayarları</h2>
     {!canEdit && <p className="text-sm text-gray-400">Ayarlar salt okunur; değişiklik için admin yetkisi gerekir.</p>}
@@ -76,7 +85,7 @@ export default function SettingsPanel() {
       </div>}
     </div>
     <div className="flex items-center gap-3"><SenderLogo url={branding.sender_logo_url} name={branding.sender_name}/><span className="text-xs text-gray-400">Kayıtlı etkin mail içi logo (gelen kutusu avatarı değildir)</span></div>
-    {(retiredLogo||retiredWebsite)&&<div role="status" className="text-xs text-amber-300 space-y-2"><p>Eski veya geçersiz kayıtlı marka URL’leri kullanılmıyor. TTC yerleşik logo etkin.</p>{retiredLogo&&canEdit&&<button type="button" disabled={!!saving} onClick={()=>void save('sender_logo_url','')} className="rounded border border-gray-600 px-3 py-1.5">Eski logo URL'sini temizle</button>}{retiredWebsite&&canEdit&&<button type="button" disabled={!!saving} onClick={()=>void save('sender_website','')} className="rounded border border-gray-600 px-3 py-1.5">Eski website URL'sini temizle</button>}</div>}
+    {(retiredLogo||retiredWebsite)&&<div role="status" className="text-xs text-amber-300 space-y-2"><p>Eski veya geçersiz kayıtlı marka URL’leri kullanılmıyor. TTC yerleşik logo etkin.</p>{retiredLogo&&canEdit&&<button type="button" disabled={!!saving} onClick={()=>void clearRetired('sender_logo_url')} className="rounded border border-gray-600 px-3 py-1.5">Eski logo URL'sini temizle</button>}{retiredWebsite&&canEdit&&<button type="button" disabled={!!saving} onClick={()=>void clearRetired('sender_website')} className="rounded border border-gray-600 px-3 py-1.5">Eski website URL'sini temizle</button>}</div>}
     <div className="rounded-xl border border-gray-700 bg-gray-900 p-4 space-y-2">
       <h3 className="text-sm font-semibold">Gelen kutusundaki gönderen logosu</h3>
       <p className="text-xs text-gray-300">Mail içi logo bu avatarı değiştirmez. Gelen kutusunda logo gösterimi alıcı uygulamasına ve doğrulanmış gönderen kimliğine bağlıdır.</p>
